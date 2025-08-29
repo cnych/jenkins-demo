@@ -3,7 +3,12 @@ kind: Deployment
 metadata:
   name: jenkins-demo
   namespace: default
+  labels:
+    app: jenkins-demo
+    version: v1
+    component: backend
 spec:
+  replicas: 2
   selector:
     matchLabels:
       app: jenkins-demo
@@ -11,11 +16,103 @@ spec:
     metadata:
       labels:
         app: jenkins-demo
+        version: v1
+        component: backend
     spec:
       containers:
-      - image: cnych/jenkins-demo:<BUILD_TAG>
+      - name: jenkins-demo
+        image: registry-vpc.cn-beijing.aliyuncs.com/moseeker/jenkins-demo:<BUILD_TAG>
         imagePullPolicy: IfNotPresent
-        name: jenkins-demo
+        ports:
+        - containerPort: 8080
+          name: http
         env:
         - name: branch
           value: <BRANCH_NAME>
+        - name: VERSION
+          value: <BUILD_TAG>
+        # 健康检查配置
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        # 资源限制
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "50m"
+          limits:
+            memory: "128Mi"
+            cpu: "100m"
+        # 安全上下文
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+      # Pod安全策略
+      securityContext:
+        fsGroup: 1000
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jenkins-demo-service
+  namespace: default
+  labels:
+    app: jenkins-demo
+spec:
+  selector:
+    app: jenkins-demo
+  ports:
+  - name: http
+    port: 80
+    targetPort: 8080
+    protocol: TCP
+  type: ClusterIP
+
+---
+# 可选：HorizontalPodAutoscaler 自动伸缩
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: jenkins-demo-hpa
+  namespace: default
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: jenkins-demo
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
